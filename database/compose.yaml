@@ -1,0 +1,91 @@
+name: database
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-file: "3"
+    max-size: 10m
+
+services:
+  postgres:
+    image: postgres:${POSTGRES_IMAGE_TAG:?}
+    pull_policy: always
+    container_name: database_postgres
+    restart: unless-stopped
+    stop_grace_period: 1m
+    environment:
+      TZ: ${TZ}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    env_file: ./postgres/.env.services
+    networks:
+      - postgres_net
+    volumes:
+      - type: volume
+        source: database_postgres_data
+        target: /var/lib/postgresql
+      - type: bind
+        source: ./postgres/initdb.d
+        target: /docker-entrypoint-initdb.d
+        read_only: true
+    healthcheck:
+      test: ["CMD", "pg_isready", "-p", "5432", "-U", "postgres", "-d", "postgres"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: "1G"
+          pids: "128"
+
+  redis:
+    image: redis:${REDIS_IMAGE_TAG:?}
+    pull_policy: always
+    container_name: database_redis
+    command: ["redis-server", "--port", "6379", "--maxmemory", "256mb", "--appendonly", "yes", "--aclfile", "/usr/local/etc/redis/users.acl"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      REDIS_HEALTHCHECK_PASSWORD: ${REDIS_HEALTHCHECK_PASSWORD:?}
+    networks:
+      - redis_net
+    volumes:
+      - type: volume
+        source: database_redis_data
+        target: /data
+      - type: bind
+        source: ./redis/users.acl
+        target: /usr/local/etc/redis/users.acl
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -h 127.0.0.1 -p 6379 --user healthcheck --pass \"$${REDIS_HEALTHCHECK_PASSWORD}\" ping > /dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: "512M"
+          pids: "128"
+
+networks:
+  postgres_net:
+    external: true
+    name: postgres_net
+  redis_net:
+    external: true
+    name: redis_net
+
+volumes:
+  database_postgres_data:
+    name: database_postgres_data
+  database_redis_data:
+    name: database_redis_data
