@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Refresh CoreDNS's Tailscale IP from the running network stack."""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+NETWORK = ROOT / "network"
+LOCAL_ENV = ROOT / ".env.local"
+STACK_ENV = NETWORK / ".env"
+KEY = "NETWORK_TAILSCALE_IP"
+
+
+def set_key(text: str, key: str, value: str) -> str:
+    pattern = re.compile(rf"^\s*{re.escape(key)}=")
+    lines = text.splitlines(keepends=True)
+    result: list[str] = []
+    found = False
+    for line in lines:
+        if pattern.match(line):
+            if not found:
+                result.append(f"{key}={value}\n")
+                found = True
+        else:
+            result.append(line)
+    if not found:
+        result.append(f"\n{key}={value}\n")
+    return "".join(result)
+
+
+def atomic_write(path: Path, text: str, mode: int) -> None:
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def cli() -> str:
+    selected = os.environ.get("DK", "")
+    root_env = ROOT / ".env"
+    if not selected and root_env.is_file():
+        for line in root_env.read_text(encoding="utf-8").splitlines():
+            if line.startswith("DK="):
+                selected = line[3:].strip()
+                break
+    return selected or "docker"
+
+
+def run(args: list[str], cwd: Path, capture: bool = False) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(args, cwd=cwd, text=True, check=False,
+                          stdout=subprocess.PIPE if capture else None,
+                          stderr=subprocess.PIPE if capture else None)
+
+
+def main() -> int:
+    if not LOCAL_ENV.is_file() or not STACK_ENV.is_file():
+        print("Required .env.local or network/.env is missing.", file=sys.stderr)
+        return 1
+
+    engine = cli()
+    read_ip = run([engine, "compose", "exec", "-T", "tailscale", "tailscale", "ip", "-4"],
+                  NETWORK, capture=True)
+    if read_ip.returncode:
+        print("Cannot read IP: start and wait for network Tailscale to become healthy first.", file=sys.stderr)
+        return 1
+    values = read_ip.stdout.strip().splitlines()
+    if len(values) != 1:
+        print("Expected one IPv4 address; no files changed.", file=sys.stderr)
+        return 1
+    try:
+        address = str(ipaddress.IPv4Address(values[0].strip()))
+    except ipaddress.AddressValueError:
+        print("Tailscale returned an invalid IPv4 address; no files changed.", file=sys.stderr)
+        return 1
+
+    before_local = LOCAL_ENV.read_text(encoding="utf-8")
+    before_stack = STACK_ENV.read_text(encoding="utf-8")
+    local_mode = LOCAL_ENV.stat().st_mode & 0o777
+    stack_mode = STACK_ENV.stat().st_mode & 0o777
+    try:
+        atomic_write(LOCAL_ENV, set_key(before_local, KEY, address), local_mode)
+        sync = run([sys.executable, str(ROOT / "sync-env")], ROOT)
+        if sync.returncode:
+            atomic_write(LOCAL_ENV, before_local, local_mode)
+            atomic_write(STACK_ENV, before_stack, stack_mode)
+            print("sync-env failed; previous env files restored; no services restarted.", file=sys.stderr)
+            return sync.returncode
+
+        # Tailscale owns the namespace shared by Traefik and CoreDNS.
+        recreate = run([engine, "compose", "up", "-d", "--no-build", "--pull", "never",
+                        "--force-recreate", "tailscale", "traefik", "coredns"], NETWORK)
+        if recreate.returncode:
+            print("Recreation failed; inspect network compose ps/logs.", file=sys.stderr)
+            return recreate.returncode
+
+        ps = run([engine, "compose", "ps", "--format", "json", "tailscale", "traefik", "coredns"],
+                 NETWORK, capture=True)
+        if ps.returncode:
+            print("Services recreated, but status verification failed.", file=sys.stderr)
+            return ps.returncode
+        try:
+            text = ps.stdout.strip()
+            if text.startswith("["):
+                rows = json.loads(text)
+            else:
+                rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+            if isinstance(rows, dict):
+                rows = [rows]
+            if len(rows) != 3 or any("running" not in str(row.get("State", row.get("Status", ""))).lower()
+                                     for row in rows):
+                print("One or more recreated services are not running; inspect compose ps.", file=sys.stderr)
+                return 1
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            print("Could not parse service status; inspect compose ps.", file=sys.stderr)
+            return 1
+
+        print(f"Updated {KEY}, ran sync-env, recreated Tailscale/Traefik/CoreDNS, and verified running state.")
+        return 0
+    except OSError as error:
+        print(f"File operation failed: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
