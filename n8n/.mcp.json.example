@@ -1,0 +1,12 @@
+{
+  "_readme": "Replace <BASE_DOMAIN> with the root .env.global BASE_DOMAIN value, and the Authorization value with this stack's MCP API key.",
+  "mcpServers": {
+    "n8n-mcp": {
+      "type": "http",
+      "url": "https://n8n.<BASE_DOMAIN>/mcp-server/http",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_N8N_MCP_API_KEY"
+      }
+    }
+  }
+}
