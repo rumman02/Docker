@@ -1,0 +1,85 @@
+name: openwa
+
+services:
+  openwa:
+    image: ghcr.io/rmyndharis/openwa:${OPENWA_IMAGE_TAG:?}
+    container_name: openwa
+    restart: unless-stopped
+    stop_grace_period: 90s
+    environment:
+      DATABASE_PASSWORD: ${OPENWA_DATABASE_PASSWORD:?}
+      REDIS_PASSWORD: ${OPENWA_REDIS_PASSWORD:?}
+      API_MASTER_KEY: ${OPENWA_API_MASTER_KEY:?}
+      API_KEY_PEPPER: ${OPENWA_API_KEY_PEPPER:?}
+      TZ: ${OPENWA_TZ}
+      ENGINE_TYPE: "baileys"
+      DATABASE_TYPE: "postgres"
+      DATABASE_HOST: "postgres"
+      DATABASE_USERNAME: "openwa_user"
+      REDIS_ENABLED: "true"
+      REDIS_HOST: "redis"
+      REDIS_USERNAME: "openwa"
+      CACHE_ENABLED: "true"
+      QUEUE_ENABLED: "true"
+      AUTO_START_SESSIONS: "true"
+      BASE_URL: ${OPENWA_PUBLIC_BASE_URL}
+      CORS_ORIGINS: ${OPENWA_CORS_ORIGINS}
+    networks:
+      - postgres_net
+      - redis_net
+      - traefik_net
+      - openwa_net
+    volumes:
+      - type: volume
+        source: openwa_data
+        target: /app/data
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:2785/api/health/ready',function(r){process.exit(r.statusCode===200?0:1)}).on('error',function(){process.exit(1)})\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    logging:
+      driver: json-file
+      options:
+        max-file: "3"
+        max-size: 10m
+    deploy:
+      resources:
+        limits:
+          cpus: "2.00"
+          memory: "1536M"
+          pids: "2048"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "traefik_net"
+      traefik.http.routers.openwa-public.rule: "Host(`${OPENWA_HOST:?}`) && PathPrefix(`/api`)"
+      traefik.http.routers.openwa-public.priority: "100"
+      traefik.http.routers.openwa-public.entrypoints: "websecure"
+      traefik.http.routers.openwa-public.tls: "true"
+      traefik.http.routers.openwa-public.service: "openwa"
+      traefik.http.routers.openwa-private.rule: "Host(`${OPENWA_HOST:?}`)"
+      traefik.http.routers.openwa-private.priority: "10"
+      traefik.http.routers.openwa-private.entrypoints: "websecure"
+      traefik.http.routers.openwa-private.middlewares: "tailnet-only@docker"
+      traefik.http.routers.openwa-private.tls: "true"
+      traefik.http.routers.openwa-private.service: "openwa"
+      traefik.http.services.openwa.loadbalancer.server.port: "2785"
+
+networks:
+  postgres_net:
+    external: true
+    name: postgres_net
+  redis_net:
+    external: true
+    name: redis_net
+  traefik_net:
+    external: true
+    name: traefik_net
+  openwa_net:
+    external: true
+    name: openwa_net
+
+volumes:
+  openwa_data:
+    name: openwa_data
