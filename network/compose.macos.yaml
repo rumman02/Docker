@@ -1,0 +1,6 @@
+services:
+  socket_proxy:
+    user: "65534:0"
+  tailscale:
+    devices:
+      - /dev/net/tun:/dev/net/tun

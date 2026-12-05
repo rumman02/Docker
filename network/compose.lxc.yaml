@@ -1,0 +1,8 @@
+services:
+  socket_proxy:
+    user: "65534:991"
+  tailscale:
+    volumes:
+      - type: bind
+        source: /dev/net/tun
+        target: /dev/net/tun
