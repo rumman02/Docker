@@ -1,0 +1,12 @@
+{
+  "_readme": "Replace <BASE_DOMAIN> with the root .env.global BASE_DOMAIN value, and the Authorization value with this stack's MCP API key.",
+  "mcpServers": {
+    "omniroute": {
+      "type": "http",
+      "url": "https://omniroute.<BASE_DOMAIN>/api/mcp/stream",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_OMNIROUTE_API_KEY"
+      }
+    }
+  }
+}
