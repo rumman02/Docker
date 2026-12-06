@@ -41,6 +41,20 @@ services:
           memory: "1G"
           pids: "128"
 
+  acl_init:
+    image: busybox:1.38.0
+    container_name: database_acl_init
+    user: "0:0"
+    restart: "no"
+    volumes:
+      - type: bind
+        source: ./redis/users.acl
+        target: /acl/users.acl
+        bind:
+          create_host_path: false
+    command: ["sh", "-c", "chgrp 1000 /acl/users.acl && chmod 640 /acl/users.acl"]
+    logging: *default-logging
+
   redis:
     image: redis:${REDIS_IMAGE_TAG:?}
     pull_policy: always
@@ -62,6 +76,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    depends_on:
+      acl_init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -h 127.0.0.1 -p 6379 --user healthcheck --pass \"$${REDIS_HEALTHCHECK_PASSWORD}\" ping > /dev/null"]
       interval: 30s
