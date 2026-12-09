@@ -20,6 +20,7 @@ services:
       INITIAL_PASSWORD: ${INITIAL_PASSWORD:?}
       REDIS_URL: ${OMNIROUTE_REDIS_URL:?}
       NODE_ENV: "production"
+      NODE_OPTIONS: "--trace-warnings"
       AUTH_COOKIE_SECURE: "true"
       BASE_URL: ${OMNIROUTE_PUBLIC_BASE_URL}
       NEXT_PUBLIC_BASE_URL: ${OMNIROUTE_PUBLIC_BASE_URL}
