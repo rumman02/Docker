@@ -1,0 +1,140 @@
+name: arcane
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-file: "3"
+    max-size: 10m
+
+services:
+  arcane:
+    image: ghcr.io/getarcaneapp/manager:${ARCANE_IMAGE_TAG:?}
+    container_name: arcane
+    restart: unless-stopped
+    stop_grace_period: 30s
+    cgroup: host
+    depends_on:
+      socket_proxy:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:?}
+      ARCANE_ENCRYPTION_KEY: ${ARCANE_ENCRYPTION_KEY:?}
+      ARCANE_DATABASE_URL: ${ARCANE_DATABASE_URL:?}
+      PUID: "1000"
+      PGID: "1000"
+      DOCKER_HOST: tcp://socket_proxy:2375
+      ARCANE_PORT: "3552"
+      ARCANE_PROJECTS_DIRECTORY: ${ARCANE_PROJECTS_PATH:?}
+      ARCANE_APP_URL: ${ARCANE_APP_URL:?}
+      ARCANE_TRUSTED_PROXIES: "172.24.0.0/16"
+    networks:
+      - arcane_net
+      - traefik_net
+      - postgres_net
+    volumes:
+      - arcane_data:/app/data
+      - ${ARCANE_PROJECTS_PATH:?}:${ARCANE_PROJECTS_PATH:?}
+    healthcheck:
+      test: ["CMD", "./arcane", "health", "--timeout", "2s"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: "1G"
+          pids: "256"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "traefik_net"
+      traefik.http.routers.arcane.rule: "Host(`${ARCANE_HOST:?}`)"
+      traefik.http.routers.arcane.entrypoints: "websecure"
+      traefik.http.routers.arcane.middlewares: "tailnet-only@docker"
+      traefik.http.routers.arcane.tls: "true"
+      traefik.http.routers.arcane.service: "arcane"
+      traefik.http.services.arcane.loadbalancer.server.port: "3552"
+
+  socket_proxy:
+    image: ghcr.io/wollomatic/socket-proxy:${ARCANE_SOCKET_PROXY_IMAGE_TAG:?}
+    container_name: arcane_socket_proxy
+    command:
+      - '-listenip=0.0.0.0'
+      - '-socketpath=${ARCANE_DOCKER_SOCKET:?}'
+      - '-allowfrom=arcane,arcane-upgrader'
+      - '-allowhealthcheck'
+      - '-allowGET=(/v[\d.]+)?/_ping'
+      - '-allowGET=(/v[\d.]+)?/events(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/version'
+      - '-allowGET=(/v[\d.]+)?/info(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/system/df'
+      - '-allowGET=(/v[\d.]+)?/containers(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/exec(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/images(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/networks(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/volumes(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/distribution(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/swarm(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/nodes(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/services(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/tasks(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/secrets(/.*)?'
+      - '-allowGET=(/v[\d.]+)?/configs(/.*)?'
+      - '-allowHEAD=(/v[\d.]+)?/_ping'
+      - '-allowHEAD=(/v[\d.]+)?/version'
+      - '-allowPOST=(/v[\d.]+)?/containers(/.*)?'
+      - '-allowPOST=(/v[\d.]+)?/exec(/.*)?'
+      - '-allowPOST=(/v[\d.]+)?/images(/.*)?'
+      - '-allowPOST=(/v[\d.]+)?/networks(/.*)?'
+      - '-allowPOST=(/v[\d.]+)?/volumes(/.*)?'
+      - '-allowPOST=(/v[\d.]+)?/commit'
+      - '-allowPOST=(/v[\d.]+)?/build(/.*)?'
+      - '-allowPOST=(/v[\d.]+)?/session'
+      - '-allowPOST=(/v[\d.]+)?/grpc'
+      - '-allowPOST=(/v[\d.]+)?/auth'
+      - '-allowPUT=(/v[\d.]+)?/containers(/.*)?'
+      - '-allowDELETE=(/v[\d.]+)?/containers(/.*)?'
+      - '-allowDELETE=(/v[\d.]+)?/images(/.*)?'
+      - '-allowDELETE=(/v[\d.]+)?/networks(/.*)?'
+      - '-allowDELETE=(/v[\d.]+)?/volumes(/.*)?'
+    user: "0:991"
+    restart: unless-stopped
+    stop_grace_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    networks:
+      - arcane_net
+    volumes:
+      - ${ARCANE_DOCKER_SOCKET:?}:${ARCANE_DOCKER_SOCKET:?}:ro
+    healthcheck:
+      test: ["CMD", "./healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: "96M"
+          pids: "64"
+
+networks:
+  arcane_net:
+    external: true
+    name: arcane_net
+  traefik_net:
+    external: true
+    name: traefik_net
+  postgres_net:
+    external: true
+    name: postgres_net
+
+volumes:
+  arcane_data:
+    name: arcane_data

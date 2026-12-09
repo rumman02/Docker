@@ -21,6 +21,7 @@ services:
       - camofox_net
       - tailscale_net
       - network_socket_net
+      - arcane_net
     logging:
       driver: json-file
       options:
@@ -73,3 +74,6 @@ networks:
   network_socket_net:
     driver: bridge
     name: network_socket_net
+  arcane_net:
+    driver: bridge
+    name: arcane_net

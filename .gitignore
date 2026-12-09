@@ -40,6 +40,7 @@ n8n/credentials.json
 n8n/workflows.json
 database/redis/users.acl
 ADMIN_PASSWORD.txt
+arcane/initial-admin-password
 .dashboard/
 
 # OS files
