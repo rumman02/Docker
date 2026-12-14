@@ -91,14 +91,14 @@ services:
   tailscale:
     image: tailscale/tailscale:${TAILSCALE_IMAGE_TAG:?}
     container_name: network_tailscale
-    hostname: containers
+    hostname: ${NETWORK_TS_HOSTNAME:?}
     restart: unless-stopped
     stop_grace_period: 30s
     cap_add:
       - NET_ADMIN
       - NET_RAW
     environment:
-      TS_HOSTNAME: containers
+      TS_HOSTNAME: ${NETWORK_TS_HOSTNAME:?}
       TS_AUTHKEY: ${NETWORK_TS_AUTHKEY:?}
       TS_AUTH_ONCE: "true"
       TS_STATE_DIR: /var/lib/tailscale
