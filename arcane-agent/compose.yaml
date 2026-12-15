@@ -1,0 +1,33 @@
+name: arcane-agent
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-file: "3"
+    max-size: 10m
+
+services:
+  arcane-agent:
+    image: ghcr.io/getarcaneapp/agent:latest
+    container_name: arcane-agent
+    restart: unless-stopped
+    stop_grace_period: 30s
+    network_mode: container:network_tailscale
+    environment:
+      - ARCANE_AGENT=true
+      - ARCANE_AGENT_TRANSPORT=auto
+      - ARCANE_AGENT_TOKEN=${ARCANE_AGENT_TOKEN:?}
+      - TZ=Asia/Dhaka
+      - PUID=1000
+      - PGID=1000
+      - ARCANE_PROJECTS_DIRECTORY=/home/rumman/containers
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - arcane-data:/app/data
+      - /home/rumman/containers:/home/rumman/containers
+      - ./resolv.conf:/etc/resolv.conf:ro
+    logging: *default-logging
+
+volumes:
+  arcane-data:
+    name: arcane_arcane-data
