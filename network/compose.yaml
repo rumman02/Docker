@@ -13,10 +13,10 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     depends_on:
-      tailscale:
-        condition: service_healthy
       socket_proxy:
         condition: service_healthy
+    ports:
+      - "443:443"
     environment:
       TRAEFIK_ENTRYPOINTS_WEBSECURE_HTTP_TLS_DOMAINS_0_MAIN: "${BASE_DOMAIN:?}"
       TRAEFIK_ENTRYPOINTS_WEBSECURE_HTTP_TLS_DOMAINS_0_SANS: "*.${BASE_DOMAIN:?}"
@@ -35,7 +35,11 @@ services:
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_DNSCHALLENGE: "true"
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_DNSCHALLENGE_PROVIDER: cloudflare
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_STORAGE: /letsencrypt/acme.json
-    network_mode: "service:tailscale"
+    networks:
+      traefik_net:
+        aliases:
+          - traefik
+      network_socket_net:
     volumes:
       - type: volume
         source: traefik_letsencrypt_data
@@ -53,6 +57,10 @@ services:
           cpus: "1.00"
           memory: "384M"
           pids: "128"
+    labels:
+      traefik.enable: "true"
+      # network-prod-1 (subnet router) LAN IP. Use 192.168.1.0/24 to also allow the home LAN.
+      traefik.http.middlewares.tailnet-only.ipallowlist.sourcerange: "192.168.1.0/24"
 
   socket_proxy:
     image: ghcr.io/wollomatic/socket-proxy:${SOCKET_PROXY_IMAGE_TAG:?}
@@ -60,7 +68,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     environment:
-      SP_ALLOWFROM: "tailscale"
+      SP_ALLOWFROM: "traefik"
       SP_SOCKETPATH: "${SOCKET_PROXY_SOCKET_PATH:?}"
       SP_LISTENIP: "0.0.0.0"
       SP_ALLOW_GET: '(/v1\..{1,2}/(version|containers/.*|events.*)|/_ping)'
@@ -88,88 +96,20 @@ services:
           memory: "96M"
           pids: "64"
 
-  tailscale:
-    image: tailscale/tailscale:${TAILSCALE_IMAGE_TAG:?}
-    container_name: network_tailscale
-    hostname: ${NETWORK_TS_HOSTNAME:?}
-    restart: unless-stopped
-    stop_grace_period: 30s
-    cap_add:
-      - NET_ADMIN
-      - NET_RAW
-    environment:
-      TS_HOSTNAME: ${NETWORK_TS_HOSTNAME:?}
-      TS_AUTHKEY: ${NETWORK_TS_AUTHKEY:?}
-      TS_AUTH_ONCE: "true"
-      TS_STATE_DIR: /var/lib/tailscale
-      TS_ENABLE_HEALTH_CHECK: "true"
-      TS_USERSPACE: "false"
-    networks:
-      traefik_net:
-        aliases:
-          - traefik
-          - coredns
-      network_socket_net:
-      tailscale_net:
-    volumes:
-      - type: volume
-        source: tailscale_state_data
-        target: /var/lib/tailscale
-    healthcheck:
-      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:9002/healthz && tailscale ip -4 >/dev/null"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-    logging: *default-logging
-    deploy:
-      resources:
-        limits:
-          cpus: "0.50"
-          memory: "256M"
-          pids: "128"
-    labels:
-      traefik.enable: "true"
-      traefik.http.middlewares.tailnet-only.ipallowlist.sourcerange: "100.64.0.0/10"
-      traefik.http.services.tailscale-network.loadbalancer.server.port: "9002"
-
-  cloudflared:
-    image: cloudflare/cloudflared:${CLOUDFLARED_IMAGE_TAG:?}
-    pull_policy: always
-    container_name: network_cloudflared
-    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run"]
-    restart: unless-stopped
-    stop_grace_period: 30s
-    depends_on:
-      traefik:
-        condition: service_healthy
-    environment:
-      TUNNEL_TOKEN: ${NETWORK_CLOUDFLARED_TUNNEL_TOKEN:?}
-    networks:
-      - traefik_net
-    logging: *default-logging
-    deploy:
-      resources:
-        limits:
-          cpus: "0.50"
-          memory: "256M"
-          pids: "128"
-
   coredns:
     image: coredns/coredns:${COREDNS_IMAGE_TAG:?}
     pull_policy: always
     container_name: network_coredns
     command: ["-conf", "/etc/coredns/Corefile"]
     restart: unless-stopped
-    depends_on:
-      tailscale:
-        condition: service_healthy
+    ports:
+      - "${LAN_IP:?}:53:53/udp"
+      - "${LAN_IP:?}:53:53/tcp"
     configs:
       - source: corefile
         target: /etc/coredns/Corefile
       - source: zone
         target: /etc/coredns/db.zone
-    network_mode: "service:tailscale"
     logging: *default-logging
     deploy:
       resources:
@@ -185,21 +125,15 @@ networks:
   network_socket_net:
     external: true
     name: network_socket_net
-  tailscale_net:
-    external: true
-    name: tailscale_net
 
 volumes:
   traefik_letsencrypt_data:
     name: traefik_letsencrypt_data
-  tailscale_state_data:
-    name: tailscale_state_data
 
 configs:
   corefile:
     content: |
       ${DNS_DOMAIN:?}:53 {
-          bind ${NETWORK_TAILSCALE_IP:?}
           errors
           cache 30
           file /etc/coredns/db.zone
@@ -209,12 +143,12 @@ configs:
       $$ORIGIN ${DNS_DOMAIN:?}.
       $$TTL 60
       @   IN  SOA  ns1.${DNS_DOMAIN:?}. admin.${DNS_DOMAIN:?}. (
-              2026103101
+              2026122001
               7200
               3600
               1209600
               60 )
           IN  NS   ns1.${DNS_DOMAIN:?}.
-      ns1 IN  A    ${NETWORK_TAILSCALE_IP:?}
-      @   IN  A    ${NETWORK_TAILSCALE_IP:?}
-      *   IN  A    ${NETWORK_TAILSCALE_IP:?}
+      ns1 IN  A    ${LAN_IP:?}
+      @   IN  A    ${LAN_IP:?}
+      *   IN  A    ${LAN_IP:?}
