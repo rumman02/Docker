@@ -2,6 +2,13 @@ services:
   socket_proxy:
     user: "0:991"
   tailscale:
+    environment:
+      TS_SERVE_CONFIG: /tmp/ssh-serve.json
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        printf '%s\n' '{"TCP":{"22":{"TCPForward":"${NETWORK_SSH_GATEWAY:?}:22"}}}' > /tmp/ssh-serve.json
+        exec /usr/local/bin/containerboot
     volumes:
       - type: bind
         source: /dev/net/tun
